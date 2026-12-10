@@ -60,6 +60,7 @@ ol.tips{margin:0;padding-left:20px;color:var(--mut)}ol.tips li{margin:2px 0}
     <li>Langsam in Bahnen filmen (wie Rasenmähen), Bahnen überlappen ca. ein Drittel.</li>
     <li>Am Rand so filmen, dass die Blattkante mit etwas Untergrund im Bild ist, das Bild aber überwiegend das Blatt zeigt. Alle vier Ecken mitnehmen.</li>
     <li>Mit dem Blatt im Bild starten, nicht mit dem Boden.</li>
+    <li>Während des Zusammensetzens auf der Seite bleiben. Wird es unterbrochen, geht es mit „Letzten Stand wiederherstellen“ an der Stelle weiter.</li>
   </ol>
   <div class="row" style="margin-top:12px">
     <label class="btn">Video aufnehmen<input id="fCam" type="file" accept="video/*" capture="environment"></label>
@@ -136,7 +137,7 @@ $('fmt').addEventListener('change',()=>{const c=$('fmt').value==='C';$('cw').cla
 /* ---------- Zwischenstand im Browser speichern (übersteht Neuladen) ---------- */
 function idb(){return new Promise((res,rej)=>{try{const r=indexedDB.open('grossformat-scan',1);r.onupgradeneeded=()=>r.result.createObjectStore('st');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}catch(e){rej(e)}})}
 async function idbOp(mode,fn){const db=await idb();return new Promise((res,rej)=>{const tx=db.transaction('st',mode),st=tx.objectStore('st'),r=fn(st);tx.oncomplete=()=>res(r&&r.result);tx.onerror=()=>rej(tx.error)})}
-async function persist(){try{const d={FW:S.FW,FH:S.FH,s:S.s,w:S.w,h:S.h,videos:S.videos,quad:S.quad,saved:Date.now(),
+async function persist(partial){try{const d={FW:S.FW,FH:S.FH,s:S.s,w:S.w,h:S.h,videos:S.videos,quad:S.quad,saved:Date.now(),partial:partial||null,
   keys:S.keys.map(k=>({blob:k.blob,G:k.G,sharp:k.sharp,t:k.t})),edges:S.edges.map(e=>({a:e.a,b:e.b,H:e.H,w:e.w,pa:e.pa,pb:e.pb}))};
   await idbOp('readwrite',st=>st.put(d,'last'))}catch(e){console.warn('Speichern nicht möglich',e)}}
 let qT=0;function persistQuad(){clearTimeout(qT);qT=setTimeout(async()=>{try{const d=await idbOp('readonly',st=>st.get('last'));if(d){d.quad=S.quad;await idbOp('readwrite',st=>st.put(d,'last'))}}catch(e){}},300)}
@@ -151,6 +152,9 @@ async function restore(){
     const b=await createImageBitmap(k.blob);x.drawImage(b,0,0,d.w,d.h);b.close?.();const m=cv.matFromImageData(x.getImageData(0,0,d.w,d.h)),g=new cv.Mat();cv.cvtColor(m,g,cv.COLOR_RGBA2GRAY);m.delete();
     const fe=feats(g);fe.g=g;S.keys.push({blob:k.blob,G:k.G,sharp:k.sharp,t:k.t,i,f:fe});await tick()}
   $('pb').style.width='100%';drawMap();$('st2').textContent=`Wiederhergestellt: ${S.keys.length} Schlüsselbilder`;
+  if(d.partial){S.resumeFrom=d.partial;$('step').value=String(d.partial.step);$('resume').classList.add('hid');
+    $('st2').textContent=`Unterbrochen bei ${Math.floor(d.partial.t/60)}:${String(Math.floor(d.partial.t%60)).padStart(2,'0')} im Video „${d.partial.name}“. Bitte oben dasselbe Video wählen und „Fortsetzen“ tippen.`;
+    $('go').textContent='Fortsetzen';$('s1').scrollIntoView({behavior:'smooth'});return}
   await preview();if(d.quad)S.quad=d.quad;drawOv();$('resume').classList.add('hid');$('s3').scrollIntoView({behavior:'smooth'});
 }
 $('resBtn').addEventListener('click',()=>restore().catch(e=>{console.error(e);$('resInfo').textContent='Wiederherstellen fehlgeschlagen: '+(e.message||e)}));
@@ -226,28 +230,34 @@ const vid=document.createElement('video');vid.muted=true;vid.playsInline=true;vi
 function seek(t){return new Promise(r=>{let done=false;const f=()=>{if(done)return;done=true;vid.removeEventListener('seeked',f);r()};vid.addEventListener('seeked',f);vid.currentTime=t;setTimeout(f,4000)})}
 const MAXFULL=1920, SMALL=960;
 
-$('go').addEventListener('click',()=>runVideo(file,false));
+$('go').addEventListener('click',()=>{const r=S.resumeFrom;if(r&&file&&file.name===r.name&&file.size===r.size){S.resumeFrom=null;runVideo(file,true,r)}else runVideo(file,false)});
+/* Bildschirm anlassen und bei verdecktem Tab pausieren */
+let wlock=null,busy=false;
+async function keepAwake(on){busy=on;try{if(on&&!wlock&&navigator.wakeLock){wlock=await navigator.wakeLock.request('screen');wlock.addEventListener('release',()=>wlock=null)}else if(!on&&wlock){await wlock.release();wlock=null}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&busy)keepAwake(true)});
+function waitVisible(){if(!document.hidden)return null;const st=$('st2'),old=st.textContent;st.textContent='Pausiert, solange die Seite nicht sichtbar ist …';
+  return new Promise(r=>{const f=()=>{if(!document.hidden){document.removeEventListener('visibilitychange',f);st.textContent=old;setTimeout(r,300)}};document.addEventListener('visibilitychange',f)})}
 for(const id of ['fAdd','fAddCam'])$(id).addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f&&cv)runVideo(f,true)});
-async function runVideo(file,append){
-  $('go').disabled=true;$('st2').classList.remove('warn');
+async function runVideo(file,append,resume){
+  $('go').disabled=true;S.curFile={name:file.name,size:file.size};keepAwake(true);$('go').textContent='Zusammensetzen';$('st2').classList.remove('warn');
   if(vid.src)URL.revokeObjectURL(vid.src);
   vid.src=URL.createObjectURL(file);
   try{await vid.play();vid.pause()}catch(e){}
   if(!vid.videoWidth)await new Promise(r=>{vid.onloadedmetadata=r;setTimeout(r,8000)});
   if(!vid.videoWidth){$('loadCv').textContent='Video lässt sich in diesem Browser nicht lesen.';$('loadCv').classList.add('warn');$('go').disabled=false;return}
   $('s2').classList.remove('hid');$('s3').classList.add('hid');$('s4').classList.add('hid');
-  try{await stitch(append)}catch(e){console.error(e);$('st2').textContent='Fehler: '+(e.message||e);$('st2').classList.add('warn')}
-  $('go').disabled=false;$('s2').scrollIntoView({behavior:'smooth'});
+  try{await stitch(append,resume)}catch(e){console.error(e);$('st2').textContent='Fehler: '+(e.message||e);$('st2').classList.add('warn')}
+  keepAwake(false);$('go').disabled=false;$('s2').scrollIntoView({behavior:'smooth'});
 }
 
-async function stitch(append){
-  append=append&&S.keys.length>0;
+async function stitch(append,resume){
+  append=append&&S.keys.length>0;if(!append)resume=null;
   if(!append){for(const k of S.keys)freeF(k.f);S.keys=[];S.edges=[];S.videos=0}
   const vw=vid.videoWidth,vh=vid.videoHeight;
   if(append&&(vw>vh)!==(S.FW>S.FH))throw new Error('Das neue Video ist '+(vw>vh?'quer':'hoch')+' gefilmt, das erste '+(S.FW>S.FH?'quer':'hoch')+'. Bitte im gleichen Format filmen.');
   const f=Math.min(1,MAXFULL/Math.max(vw,vh));
   const FW=append?S.FW:Math.round(vw*f),FH=append?S.FH:Math.round(vh*f),s=SMALL/Math.max(FW,FH),w=Math.round(FW*s),h=Math.round(FH*s);
-  S.FW=FW;S.FH=FH;S.s=s;S.w=w;S.h=h;S.videos=(S.videos||0)+1;const k0=S.keys.length;
+  S.FW=FW;S.FH=FH;S.s=s;S.w=w;S.h=h;if(resume)S.videos=resume.videos;else S.videos=(S.videos||0)+1;const k0=resume?0:S.keys.length;
   const full=document.createElement('canvas');full.width=FW;full.height=FH;const fc=full.getContext('2d',{willReadFrequently:true});
   const cand=document.createElement('canvas');cand.width=FW;cand.height=FH;
   const sm=document.createElement('canvas');sm.width=w;sm.height=h;const sx=sm.getContext('2d',{willReadFrequently:true});
@@ -266,7 +276,10 @@ async function stitch(append){
       for(const{j}of near){let r=match(fe,j.f,w,h);if(r){r=refine(fe.g,j.f.g,r.H)||r;S.edges.push({a:k.i,b:j.i,H:r.H,w:r.inl,pa:r.pa,pb:r.pb})}}}
     S.keys.push(k);drawMap();
   };
-  for(let n=0;n<=N;n++){
+  let lastSave=Date.now();
+  for(let n=resume?Math.ceil(resume.t/step)+1:0;n<=N;n++){
+    const wv=waitVisible();if(wv)await wv;
+    if(Date.now()-lastSave>20000&&S.keys.length>k0){lastSave=Date.now();await persist({t:n*step,name:S.curFile.name,size:S.curFile.size,step,videos:S.videos})}
     const t=Math.min(dur-0.01,n*step);await seek(t);
     fc.drawImage(vid,0,0,FW,FH);
     const{g,sharp}=grab();sharps.push(sharp);
