@@ -1,0 +1,42 @@
+plugins { id "com.android.application" }
+
+def ks = System.getenv("HS_KEYSTORE") ?: "${rootDir}/handyscan.jks"  // wird im Workflow angelegt
+
+android {
+    namespace "at.mboes.handyscan"
+    compileSdk 35
+    defaultConfig {
+        applicationId "at.mboes.handyscan"
+        minSdk 29
+        targetSdk 35
+        versionCode((System.getenv("GITHUB_RUN_NUMBER") ?: "1") as int)
+        versionName "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+    }
+    signingConfigs {
+        release {
+            storeFile file(ks)
+            storePassword System.getenv("HS_KS_PASS") ?: "handyscan"
+            keyAlias System.getenv("HS_KEY_ALIAS") ?: "handyscan"
+            keyPassword System.getenv("HS_KEY_PASS") ?: "handyscan"
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    androidResources { noCompress += ["js", "html"] }
+}
+
+dependencies {
+    implementation "androidx.webkit:webkit:1.12.1"
+}
+
+android.applicationVariants.all { v ->
+    v.outputs.all { outputFileName = "Handyscan.apk" }
+}
