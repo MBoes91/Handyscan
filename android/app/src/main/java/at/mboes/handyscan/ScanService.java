@@ -40,7 +40,7 @@ public class ScanService extends Service {
     static Notification build(Context c, String text, int percent) {
         Notification.Builder b = new Notification.Builder(c, CH_RUN)
                 .setSmallIcon(R.drawable.ic_stat)
-                .setContentTitle("Scan wird zusammengesetzt")
+                .setContentTitle("Handyscan arbeitet")
                 .setContentText(text == null || text.isEmpty() ? "Bitte warten …" : text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))
                 .setOngoing(true)
@@ -75,7 +75,7 @@ public class ScanService extends Service {
         if (MainActivity.visible) return;
         Notification n = new Notification.Builder(c, CH_DONE)
                 .setSmallIcon(R.drawable.ic_stat)
-                .setContentTitle("Zusammensetzen fertig")
+                .setContentTitle("Handyscan fertig")
                 .setContentText(lastText)
                 .setStyle(new Notification.BigTextStyle().bigText(lastText))
                 .setAutoCancel(true)

@@ -65,21 +65,27 @@
 
   // Fortschritt in die Benachrichtigung spiegeln, Hinweistext an die App anpassen
   function hook() {
-    var st = document.getElementById('st2'), pb = document.getElementById('pb');
-    if (st) {
-      var last = 0, timer = null;
-      var send = function () {
-        timer = null; last = Date.now();
-        var p = pb ? parseFloat(pb.style.width) : NaN;
-        N.progress(st.textContent || '', isNaN(p) ? -1 : Math.round(p));
-      };
-      var obs = function () {
-        if (timer) return;
-        timer = setTimeout(send, Math.max(0, 1000 - (Date.now() - last)));
-      };
-      new MutationObserver(obs).observe(st, { childList: true, characterData: true, subtree: true });
-      if (pb) new MutationObserver(obs).observe(pb, { attributes: true, attributeFilter: ['style'] });
-    }
+    // #st2 + #pb: Zusammensetzen, #st3: Scan erstellen (ohne Balken)
+    var pb = document.getElementById('pb'), cur = null, last = 0, timer = null;
+    var send = function () {
+      timer = null; last = Date.now();
+      if (!cur) return;
+      var p = (cur.id === 'st2' && pb) ? parseFloat(pb.style.width) : NaN;
+      N.progress(cur.textContent || '', isNaN(p) ? -1 : Math.round(p));
+    };
+    var watch = function (el) {
+      if (!el) return;
+      new MutationObserver(function () {
+        cur = el;
+        if (!timer) timer = setTimeout(send, Math.max(0, 1000 - (Date.now() - last)));
+      }).observe(el, { childList: true, characterData: true, subtree: true });
+    };
+    watch(document.getElementById('st2'));
+    watch(document.getElementById('st3'));
+    if (pb) new MutationObserver(function () {
+      cur = document.getElementById('st2');
+      if (!timer) timer = setTimeout(send, Math.max(0, 1000 - (Date.now() - last)));
+    }).observe(pb, { attributes: true, attributeFilter: ['style'] });
     var lis = document.querySelectorAll('li');
     for (var i = 0; i < lis.length; i++) {
       if (/auf der Seite bleiben/.test(lis[i].textContent)) {
