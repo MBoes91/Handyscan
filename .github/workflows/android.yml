@@ -1,0 +1,76 @@
+name: Android-App bauen
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["index.html", "icon.svg", "android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Web-App in die App packen
+        run: |
+          set -e
+          W=android/app/src/main/assets/www
+          mkdir -p "$W"
+          cp index.html icon.svg manifest.webmanifest "$W"/
+          CV=$(grep -o 'https://cdn.jsdelivr.net/npm/@techstark/opencv-js@[^/]*/dist/opencv.js' index.html | head -1)
+          echo "OpenCV: $CV"
+          curl -fsSL --retry 4 "$CV" -o "$W/opencv.js"
+          ls -la "$W"
+
+      - name: Signierschlüssel
+        env:
+          KS_B64: ${{ secrets.HANDYSCAN_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > android/handyscan.jks
+            echo "Fester Schlüssel aus dem Secret HANDYSCAN_KEYSTORE_B64"
+          else
+            echo "::warning::Kein Secret HANDYSCAN_KEYSTORE_B64 – Einweg-Schlüssel, Updates brauchen Neuinstallation"
+            keytool -genkeypair -keystore android/handyscan.jks -storepass handyscan -keypass handyscan \
+              -alias handyscan -keyalg RSA -keysize 3072 -validity 20000 -dname "CN=Handyscan"
+          fi
+
+      - name: APK bauen
+        working-directory: android
+        run: gradle assembleRelease --no-daemon --stacktrace 2>&1 | tee ../build.log; exit ${PIPESTATUS[0]}
+
+      - name: APK veröffentlichen
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-${{ github.run_number }}
+          name: Handyscan-App ${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          body: |
+            Android-App von Handyscan, gebaut aus ${{ github.ref_name }} (${{ github.sha }}).
+            Installieren: Handyscan.apk auf dem Handy herunterladen und öffnen.
+          files: android/app/build/outputs/apk/release/Handyscan.apk
+
+      - name: Bauprotokoll bei Fehler ablegen
+        if: failure()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-log-${{ github.run_number }}
+          name: Bauprotokoll ${{ github.run_number }} (Fehler)
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          make_latest: false
+          files: build.log
